@@ -17,7 +17,6 @@ import polars as pl
 import pytest
 import requests
 
-import hooks.steam_api as steam_api_module
 from hooks.steam_api import SteamApiHook
 from operators.silver_store_snapshot_to_db import (
     PRICE_INTERVALS,
@@ -442,7 +441,7 @@ def test_api_key_is_masked_in_logs_and_exceptions(
     def fail(url: str, params: dict[str, Any], timeout: int) -> None:  # noqa: ARG001
         raise requests.ConnectionError(f"failed {url}?key={params['key']}")
 
-    monkeypatch.setattr(steam_api_module.requests, "get", fail)
+    monkeypatch.setattr(hook._session, "get", fail)
 
     with (
         caplog.at_level(logging.INFO),
@@ -461,7 +460,7 @@ def test_api_key_is_masked_in_logs_and_exceptions(
 def test_http_error_message_has_no_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
     hook = SteamApiHook(api_key="SECRETKEY123")
     response = MagicMock(ok=False, status_code=403, text="forbidden")
-    monkeypatch.setattr(steam_api_module.requests, "get", lambda *a, **kw: response)
+    monkeypatch.setattr(hook._session, "get", lambda *a, **kw: response)
 
     with pytest.raises(requests.HTTPError) as error:
         hook._request("https://api.example/x", {"key": "SECRETKEY123"})

@@ -232,6 +232,8 @@ services:
     command:
       - -c
       - |
+        # 실패를 숨기고 "완료"를 출력하지 않도록 첫 오류에서 중단
+        set -e
         airflow db init
         airflow users create \
           --username "$${AIRFLOW_ADMIN_USER}" \

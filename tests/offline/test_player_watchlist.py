@@ -16,7 +16,6 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
-import hooks.steam_api as steam_api_module
 from hooks.steam_api import SteamApiHook
 from operators.silver_players_to_db import SilverPlayerScanOperator
 from operators.steam_players_to_kafka import (
@@ -173,7 +172,7 @@ def test_fetch_current_players_separates_ok_not_found_and_throttled(monkeypatch:
         4: fake_response(503),
     }
     monkeypatch.setattr(
-        steam_api_module.requests,
+        hook._session,
         "get",
         lambda url, params, timeout: responses[params["appid"]],  # noqa: ARG005
     )

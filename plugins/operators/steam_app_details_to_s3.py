@@ -10,6 +10,7 @@ S3 저장소 steam-raw 버킷에 Parquet 형태로 저장한다.
 
 from __future__ import annotations
 
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -92,11 +93,18 @@ class SteamAppDetailsToS3Operator(BaseOperator):
         succeeded_ids: list[int] = []
         failed_ids: list[int] = []
 
-        api_hook = SteamApiHook()
         s3_hook = SteamS3Hook(aws_conn_id=self.aws_conn_id)
+        # SteamApiHook의 requests.Session은 스레드 간 공유가 보장되지 않아 스레드마다 따로 생성
+        thread_state = threading.local()
 
-        def collect_one(appid: int):
-            detail = api_hook.get_app_details(appid=appid, cc=self.cc, language=self.language)
+        def thread_api_hook() -> SteamApiHook:
+            """현재 스레드 전용 Steam API Hook"""
+            if not hasattr(thread_state, "api_hook"):
+                thread_state.api_hook = SteamApiHook()
+            return thread_state.api_hook
+
+        def collect_one(appid: int) -> bool:
+            detail = thread_api_hook().get_app_details(appid=appid, cc=self.cc, language=self.language)
             time.sleep(_RATE_LIMIT_SEC)
 
             if detail is None:

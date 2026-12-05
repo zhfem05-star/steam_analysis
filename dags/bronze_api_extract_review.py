@@ -37,7 +37,7 @@ with DAG(
         collection_mode="continuous",
         filter_type="recent",
         date_range_type="include",
-        start_date=946684800,  # 2000-01-01 UTC. 시작 시각 0은 Steam 날짜 필터를 무시할 수 있어 사용하지 않는다.
+        review_start_date=946684800,  # 2000-01-01 UTC. 시작 시각 0은 Steam 날짜 필터를 무시할 수 있어 사용하지 않는다.
         window_days=30,
         incremental_overlap_seconds=86400,
         # app_ids=[730],  # 730, 570, 1623730 CS2, Dota2, palworld. 테스트용으로 소수 지정. 전체 수집 시 UpsertTrackedGamesOperator에서 app_id 리스트를 XCom으로 받아 사용.

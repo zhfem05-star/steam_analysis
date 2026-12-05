@@ -22,7 +22,7 @@ def test_checkpoint_resume_and_incremental_watermark(
         languages=["english"],
         collection_mode="continuous",
         date_range_type="include",
-        start_date=1,
+        review_start_date=1,
     )
     op._run_end=100
     api=MagicMock()

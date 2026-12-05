@@ -117,16 +117,16 @@ Lightsail 4GB (Ubuntu 24.04 LTS, 고정 IP)
 |---|---|---|---|
 | 1 | ~~로컬 2GB 메모리 제한 테스트로 사양 결정 (11절)~~ 완료: 4GB | Claude | 없음 |
 | 2 | ~~5절 저장소 변경~~ 완료 (dbt·terraform·운영 문서 제외) | Claude | 없음 |
-| 3 | 월 예산 알림 설정 ($30, 실제·예상 80% 도달 시 메일) | Claude | 없음 |
-| 4 | Lightsail SSH 키 생성 (암호 설정), 개인 키는 `~/.ssh/`에 저장 | Claude | 없음 |
-| 5 | 번들·Ubuntu 24.04 블루프린트 ID 조회 (`get-bundles`, `get-blueprints`) | Claude | 없음 |
-| 6 | **서버 생성** (`create-instances`, 서울 a 영역) | Claude, **사용자 확인 후** | 월 약 $23.5 시작 |
-| 7 | 고정 IP 할당·연결 | Claude | 연결 상태면 무료 |
-| 8 | 서버 초기 설정: 패키지 업데이트, swap 2GB, Docker Engine·Compose, Tailscale 설치·등록, SSH 비밀번호 로그인 비활성 | Claude (설정 중에만 22번 임시 개방) | 없음 |
-| 9 | Tailscale 경유 SSH 확인 후 **방화벽 22번 닫기** (들어오는 포트 0개) | Claude | 없음 |
+| 3 | ~~월 예산 알림 설정~~ 완료: `steam-monthly-30usd` ($30, 실제 80%·예상 100% 초과 시 메일) | Claude | 없음 |
+| 4 | ~~Lightsail SSH 키 생성 (암호 설정)~~ 완료: `~/.ssh/steam-lightsail`, Lightsail 키 페어 `steam-lightsail`로 등록 | 사용자·Claude | 없음 |
+| 5 | ~~번들·블루프린트 ID 조회~~ 완료: `medium_3_0` (IPv4 포함, IPv6 전용 번들은 Steam API·Docker Hub 접속 위험으로 제외), `ubuntu_24_04` | Claude | 없음 |
+| 6 | ~~**서버 생성**~~ 완료 (2026-12-05): `steam-server`, 서울 a 영역. 방화벽은 22번만 작업 PC 공인 IP(/32)로 임시 허용, 80번 닫음 | Claude, **사용자 확인 후** | 월 약 $23.5 시작 |
+| 7 | ~~고정 IP 할당·연결~~ 완료: `steam-server-ip` | Claude | 연결 상태면 무료 |
+| 8 | ~~서버 초기 설정~~ 완료: 패키지 업데이트, swap 2GB(swappiness 10), Docker Engine·Compose(컨테이너 로그 20MB×3), Tailscale 설치·등록(`steam-server`), SSH 비밀번호·root 로그인 차단 | Claude (설정 중에만 22번 임시 개방) | 없음 |
+| 9 | ~~Tailscale 경유 SSH 확인 후 **방화벽 22번 닫기**~~ 완료: 공개 포트 0개, 공인 IP로 SSH 시 timeout 확인. 서버 Tailscale 키 만료 해제는 미정 | Claude | 없음 |
 | 10 | 자동 스냅샷 활성화 (매일) | Claude, 사용자 확인 후 | 스냅샷 용량 과금 (소액) |
 | 11 | 저장소 clone (`feat/aws-deploy`), `.env`를 SSH로 복사 (권한 600) | Claude | 없음 |
-| 12 | 이미지 빌드, `airflow-init`, 전체 기동 | Claude | 없음 |
+| 12 | 이미지 빌드, `airflow-init`, 전체 기동. **기동 전 `sudo chown -R 50000:0 logs`** (Docker가 root 소유로 만든 `logs`에 Airflow UID 50000이 못 써서 init 실패) | Claude | 없음 |
 | 13 | 데이터 이전 (7절) | Claude | 없음 |
 | 14 | 검증 (8절) | Claude | 없음 |
 | 15 | 서버 4개 DAG unpause, 로컬은 계속 일시정지 | Claude, 사용자 확인 후 | 없음 |
@@ -165,6 +165,7 @@ Lightsail 4GB (Ubuntu 24.04 LTS, 고정 IP)
 | 백업 | Lightsail 자동 스냅샷 매일, 주 1회 `pg_dump` 파일을 로컬로 내려받기 |
 | 디스크 | 월 1회 `df -h` 확인. 데이터 증가 추정 월 수백 MB |
 | 비용 | 예산 알림 + 월 1회 Billing 확인 |
+| Tailscale 끊김 복구 | 서버 키 만료 등으로 사설망 접속 불가 시: CLI로 22번을 작업 PC 공인 IP(/32)에만 임시 개방(`put-instance-public-ports`) → 공인 IP로 SSH → `sudo tailscale up` 재인증 → 22번 다시 닫기 |
 
 ### 롤백
 
@@ -188,6 +189,7 @@ Lightsail 4GB (Ubuntu 24.04 LTS, 고정 IP)
 | 2026-11-26 | Lightsail·LocalExecutor·Tailscale 접속 결정, EC2+SSM·bastion·분산 실행 제외. 브랜치 `feat/aws-deploy` 생성 |
 | 2026-11-26 | 로컬 2GB 메모리 제한 테스트: 최대 1,973MB로 2GB 부족, 4GB로 결정. Kafka 로그 디렉터리 문제 발견 (아래) |
 | 2026-11-26 | 5절 저장소 변경 적용·로컬 검증 (비밀 값 `.env` 이동, 포트 127.0.0.1, Kafka 고정·힙·로그 경로, 패키지 이미지 고정, 서버 override, 로그 정리 DAG) |
+| 2026-12-05 | 6절 3~9단계 완료: 예산 알림, SSH 키, 서버 생성·고정 IP, 초기 설정, Tailscale 접속 확인 후 공개 포트 0개 |
 
 ### 로컬 2GB 메모리 제한 테스트
 

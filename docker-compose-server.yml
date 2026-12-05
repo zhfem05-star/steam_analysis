@@ -22,11 +22,28 @@ services:
   seaweedfs:
     restart: unless-stopped
 
+  # Lightsail 4GB는 CPU 지속 사용 한도가 20%(2코어 중 0.4코어)인 버스트형
+  # 2026-12-05 유휴 실측 약 1.9코어(scheduler 0.98, kafka 0.68)로 한도 초과 → 크레딧 소진 후 CPU steal 71%
+  # 주기적으로 프로세스를 새로 띄우는 healthcheck와 잦은 DAG 파싱을 줄임
   kafka:
     restart: unless-stopped
+    healthcheck:
+      # 기본 검사(kafka-broker-api-versions.sh)는 10초마다 JVM을 새로 띄워 유휴 CPU 대부분을 차지
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9092'"]
+      interval: 60s
 
   airflow-scheduler:
     restart: unless-stopped
+    environment:
+      # DAG 파일 재파싱 주기 (기본 30초). DAG 수정 반영은 최대 10분 지연
+      AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL: '600'
+      AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: '600'
+      AIRFLOW__SCHEDULER__PARSING_PROCESSES: '1'
+      # healthcheck가 airflow CLI 대신 scheduler 내장 HTTP 엔드포인트(8974)를 쓰도록 활성화
+      AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: 'true'
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8974/health"]
+      interval: 60s
 
   airflow-webserver:
     profiles: ["ui"]

@@ -62,8 +62,9 @@ class SteamReviewsToKafkaOperator(BaseOperator):
                              "all"     : Steam 추천 알고리즘 순
                              "updated" : 최근 수정된 리뷰 순
     :param date_range_type: 날짜 범위 적용 방식 ("include": 지정 범위 안의 리뷰 조회)
-    :param start_date:       수집 시작 시각 (초 단위 Unix timestamp)
-    :param end_date:         수집 종료 시각 (초 단위 Unix timestamp)
+    :param review_start_date: 수집 시작 시각 (초 단위 Unix timestamp)
+                              BaseOperator.start_date(task 실행 기간)와 겹치지 않도록 별도 이름 사용
+    :param review_end_date:   수집 종료 시각 (초 단위 Unix timestamp)
     :param window_days:      기본 날짜 구간 길이 (일 단위, 기본값: 30)
     :param collection_mode:  수집 모드 (fixed: 고정 기간, continuous: 과거 수집 후 증분 수집)
     :param incremental_overlap_seconds: 증분 수집 중첩 시간 (초 단위, 기본값: 86400)
@@ -83,8 +84,8 @@ class SteamReviewsToKafkaOperator(BaseOperator):
         postgres_conn_id: str = "analytics_db",
         kafka_conn_id: str = "kafka_default",
         date_range_type: str | None = None,
-        start_date: int | None = None,
-        end_date: int | None = None,
+        review_start_date: int | None = None,
+        review_end_date: int | None = None,
         window_days: int = 30,
         collection_mode: CollectionMode = "fixed",
         incremental_overlap_seconds: int = 86400,
@@ -97,8 +98,8 @@ class SteamReviewsToKafkaOperator(BaseOperator):
         self.languages = languages or ["korean", "english"]
         self.filter_type = filter_type
         self.date_range_type = date_range_type
-        self.start_date = start_date
-        self.end_date = end_date
+        self.review_start_date = review_start_date
+        self.review_end_date = review_end_date
 
         # 날짜 구간 크기와 수집 모드 검증
         if (
@@ -122,7 +123,8 @@ class SteamReviewsToKafkaOperator(BaseOperator):
 
         # 날짜 필터 조합과 수집 범위 검증
         dated = any(
-            value is not None for value in (date_range_type, start_date, end_date)
+            value is not None
+            for value in (date_range_type, review_start_date, review_end_date)
         )
         if dated or collection_mode == "continuous":
             if date_range_type != "include" or filter_type != "recent":
@@ -131,23 +133,25 @@ class SteamReviewsToKafkaOperator(BaseOperator):
                 )
 
             bounds = (
-                (start_date, end_date) if collection_mode == "fixed" else (start_date,)
+                (review_start_date, review_end_date)
+                if collection_mode == "fixed"
+                else (review_start_date,)
             )
             if any(type(value) is not int for value in bounds):
                 raise ValueError("수집 날짜 경계는 정수 Unix timestamp여야 합니다")
 
             # 위 검사에서 시작 시각이 정수임을 확인했으므로 타입 검사기에도 명시한다.
-            start_timestamp = cast(int, start_date)
+            start_timestamp = cast(int, review_start_date)
             if start_timestamp <= 0 or (
-                end_date is not None and start_timestamp > end_date
+                review_end_date is not None and start_timestamp > review_end_date
             ):
                 raise ValueError(
-                    "수집 날짜는 0 < start_date <= end_date여야 합니다 (Steam은 시작 시각 0을 무시)"
+                    "수집 날짜는 0 < review_start_date <= review_end_date여야 합니다 (Steam은 시작 시각 0을 무시)"
                 )
 
-        if collection_mode == "continuous" and end_date is not None:
+        if collection_mode == "continuous" and review_end_date is not None:
             raise ValueError(
-                "continuous 모드는 data_interval_end를 사용하므로 end_date를 지정할 수 없습니다"
+                "continuous 모드는 data_interval_end를 사용하므로 review_end_date를 지정할 수 없습니다"
             )
 
         self.postgres_conn_id = postgres_conn_id
@@ -170,7 +174,7 @@ class SteamReviewsToKafkaOperator(BaseOperator):
             if cutoff.tzinfo is None:
                 raise ValueError("data_interval_end에는 시간대 정보가 필요합니다")
             self._run_end = int(cutoff.timestamp())
-            if self._run_end < cast(int, self.start_date):
+            if self._run_end < cast(int, self.review_start_date):
                 raise ValueError("실행 종료 시각이 수집 시작 시각보다 이릅니다")
 
         targets = self._fetch_targets()
@@ -235,8 +239,8 @@ class SteamReviewsToKafkaOperator(BaseOperator):
 
     def _collector(self) -> ReviewCollector:
         return ReviewCollector(
-            start_date=self.start_date,
-            end_date=self.end_date,
+            start_date=self.review_start_date,
+            end_date=self.review_end_date,
             filter_type=self.filter_type,
             date_range_type=self.date_range_type,
             window_days=self.window_days,

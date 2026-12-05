@@ -44,7 +44,7 @@ def test_failed_ack_cannot_advance_checkpoint_or_complete():
     api.iter_review_pages.return_value = iter([
         ([{"recommendationid":"1", "timestamp_created":50}], "unsafe")])
     op = mod.SteamReviewsToKafkaOperator(
-        task_id="ack", languages=["english"], date_range_type="include", start_date=1, end_date=100)
+        task_id="ack", languages=["english"], date_range_type="include", review_start_date=1, review_end_date=100)
     with pytest.raises(RuntimeError, match="async delivery"):
         op._collect_and_publish(1, {}, api, kafka, pg)
     saved = [json.loads(c.kwargs["parameters"][0])["english"] for c in pg.run.call_args_list]
@@ -59,7 +59,7 @@ def test_api_failure_preserves_last_delivered_page_not_completion():
     api, kafka, pg = MagicMock(), MagicMock(), MagicMock()
     api.iter_review_pages.side_effect = pages
     op = mod.SteamReviewsToKafkaOperator(
-        task_id="api_error", languages=["english"], date_range_type="include",start_date=1,end_date=100)
+        task_id="api_error", languages=["english"], date_range_type="include",review_start_date=1,review_end_date=100)
     with pytest.raises(RuntimeError, match="network"):
         op._collect_and_publish(1, {}, api, kafka, pg)
     saved = json.loads(pg.run.call_args.kwargs["parameters"][0])["english"]
@@ -107,7 +107,7 @@ def test_one_failed_app_fails_task_and_keeps_other_app_progress(monkeypatch):
 
 def test_continuous_mode_uses_airflow_interval_and_db_state(monkeypatch):
     op = mod.SteamReviewsToKafkaOperator(task_id="continuous",collection_mode="continuous",
-        date_range_type="include",start_date=1,app_ids=[1])
+        date_range_type="include",review_start_date=1,app_ids=[1])
     pg = MagicMock()
     pg.get_records.return_value=[(1,{"english":{"version":3}})]
     monkeypatch.setattr(mod,"PostgresHook",lambda **kw:pg)
@@ -132,10 +132,10 @@ def test_bad_hook_responses_are_errors_not_empty_completion(response):
 
 
 @pytest.mark.parametrize("kwargs",[
-    {"start_date":1},{"window_days":0},
-    {"date_range_type":"include","start_date":0,"end_date":100},
-    {"date_range_type":"include","start_date":10,"end_date":1},
-    {"collection_mode":"continuous","date_range_type":"include","start_date":0,"end_date":1},
+    {"review_start_date":1},{"window_days":0},
+    {"date_range_type":"include","review_start_date":0,"review_end_date":100},
+    {"date_range_type":"include","review_start_date":10,"review_end_date":1},
+    {"collection_mode":"continuous","date_range_type":"include","review_start_date":0,"review_end_date":1},
 ])
 def test_invalid_collection_config(kwargs):
     with pytest.raises(ValueError):
@@ -158,3 +158,14 @@ def test_existing_publish_regression():
     module=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.test_execute_publishes_reviews_to_kafka(MagicMock(),MagicMock(),{"ti":MagicMock()})
+
+
+def test_review_dates_do_not_override_airflow_task_dates():
+    op = mod.SteamReviewsToKafkaOperator(
+        task_id="dates", collection_mode="continuous",
+        date_range_type="include", review_start_date=946684800)
+    assert op.review_start_date == 946684800
+    assert not isinstance(op.start_date, int), (
+        f"Airflow task start_date가 Unix 초로 덮어써짐: {op.start_date!r}")
+    assert not isinstance(op.end_date, int), (
+        f"Airflow task end_date가 Unix 초로 덮어써짐: {op.end_date!r}")
