@@ -38,6 +38,11 @@ x-airflow-common: &airflow-common
 
     # 분석용 PostgreSQL 연결 (나중에 Snowflake로 교체)
     AIRFLOW_CONN_ANALYTICS_DB: postgres://${ANALYTICS_DB_USER:?.env에 ANALYTICS_DB_USER 필요}:${ANALYTICS_DB_PASSWORD:?.env에 ANALYTICS_DB_PASSWORD 필요}@${ANALYTICS_DB_HOST:-analytics-postgres}:5432/${ANALYTICS_DB_NAME:?.env에 ANALYTICS_DB_NAME 필요}
+    # dbt DAG가 dbt 컨테이너에 넘길 접속 정보 (dbt/steam_dbt/profiles.yml의 env_var)
+    ANALYTICS_DB_HOST: ${ANALYTICS_DB_HOST:-analytics-postgres}
+    ANALYTICS_DB_USER: ${ANALYTICS_DB_USER}
+    ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD}
+    ANALYTICS_DB_NAME: ${ANALYTICS_DB_NAME}
 
     # Steam API Key (실행 시 .env 파일에서 로드)
     STEAM_API_KEY: ${STEAM_API_KEY}

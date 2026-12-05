@@ -3,10 +3,13 @@ steam_dbt:
   outputs:
     dev:
       type: postgres
-      host: analytics-postgres     # docker-compose 서비스명
-      user: analytics
-      password: analytics
+      # 접속 정보는 실행 시 환경 변수로 받음 (공개 저장소에 비밀 값을 두지 않기 위함)
+      # Airflow에서는 steam_gold_02_dbt_marts DAG가 DockerOperator private_environment로 전달
+      # DBT_ENV_SECRET_ 접두사 변수는 dbt가 로그에서 값을 가림
+      host: "{{ env_var('ANALYTICS_DB_HOST', 'analytics-postgres') }}"
+      user: "{{ env_var('ANALYTICS_DB_USER') }}"
+      password: "{{ env_var('DBT_ENV_SECRET_ANALYTICS_DB_PASSWORD') }}"
       port: 5432
-      dbname: steam_analytics
+      dbname: "{{ env_var('ANALYTICS_DB_NAME') }}"
       schema: public
       threads: 4

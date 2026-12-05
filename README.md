@@ -126,7 +126,7 @@ DB 초기 SQL은 분석 DB 볼륨을 처음 생성할 때 적용된다. `seaweed
 - SeaweedFS Filer UI(버킷·파일 탐색): <http://localhost:8888>, S3 API: <http://localhost:8333>, Master UI: <http://localhost:9333>
 - 분석 DB: host `localhost`, port `5434`, database `steam_analytics`
 
-Gold의 DockerOperator는 `steam-dbt:latest` 이미지, scheduler의 Docker socket 접근 권한, 위 네트워크가 필요하다. DB 계정 변경 시 `dbt/steam_dbt/profiles.yml`도 맞춘다.
+Gold의 DockerOperator는 `steam-dbt:latest` 이미지, scheduler의 Docker socket 접근 권한, 위 네트워크가 필요하다. dbt의 DB 접속 정보는 `profiles.yml`에 두지 않고, DAG가 `.env`의 `ANALYTICS_DB_*` 값을 dbt 컨테이너 환경 변수로 넘긴다.
 
 ### 2. 작은 검증부터 실행
 

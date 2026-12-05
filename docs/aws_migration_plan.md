@@ -103,7 +103,7 @@ Lightsail 4GB (Ubuntu 24.04 LTS, 고정 IP)
 | Python 패키지를 `airflow/Dockerfile`에 버전 고정 설치 | 기존 `_PIP_ADDITIONAL_REQUIREMENTS`는 기동마다 설치. scheduler healthy까지 수 분 → 21초 | 완료 |
 | 서버용 override `docker-compose-server.yml` | 상시 서비스 `restart: unless-stopped`, replica·webserver를 profile(`replica`·`ui`)로 기본 실행 제외 | 완료 |
 | 로그 정리 DAG `maintenance_01_log_cleanup` | 매일 03:20 UTC, 보관 기간(Variable `log_retention_days`, 기본 14일) 지난 로그와 빈 디렉터리 삭제. 최근 1시간 안에 생긴 빈 디렉터리는 보존 | 완료 |
-| dbt `profiles.yml` DB 계정 하드코딩 | 서버에서 새 비밀번호를 쓰면 dbt 접속 실패. dbt DAG는 7단계 재작성 대상(네트워크명 문제 포함)이라 그때 `env_var`로 변경. 그전까지 서버에서 dbt DAG는 일시정지 유지 | 보류 |
+| dbt `profiles.yml` DB 계정 하드코딩 | `env_var`로 변경, DAG가 `ANALYTICS_DB_*`를 DockerOperator `private_environment`로 전달 (비밀번호는 `DBT_ENV_SECRET_` 접두사로 dbt 로그에서 가림). dbt DAG 자체는 7단계 재작성 대상이라 서버에서 일시정지 유지 | 완료 (2026-12-06) |
 | GCP용 `terraform/` 정리 | 현재 계획과 무관한 GKE 설정. 삭제 또는 Lightsail용으로 재작성 | 미정 |
 | 배포·운영 절차 문서 `docs/aws_operations.md` | 접속, 배포, 백업, 복구 절차. 실제 서버 구성 후 작성 | 대기 |
 
