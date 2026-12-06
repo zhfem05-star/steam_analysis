@@ -124,14 +124,16 @@ Lightsail 4GB (Ubuntu 24.04 LTS, 고정 IP)
 | 7 | ~~고정 IP 할당·연결~~ 완료: `steam-server-ip` | Claude | 연결 상태면 무료 |
 | 8 | ~~서버 초기 설정~~ 완료: 패키지 업데이트, swap 2GB(swappiness 10), Docker Engine·Compose(컨테이너 로그 20MB×3), Tailscale 설치·등록(`steam-server`), SSH 비밀번호·root 로그인 차단 | Claude (설정 중에만 22번 임시 개방) | 없음 |
 | 9 | ~~Tailscale 경유 SSH 확인 후 **방화벽 22번 닫기**~~ 완료: 공개 포트 0개, 공인 IP로 SSH 시 timeout 확인. 서버 Tailscale 키 만료 해제는 미정 | Claude | 없음 |
-| 10 | 자동 스냅샷 활성화 (매일) | Claude, 사용자 확인 후 | 스냅샷 용량 과금 (소액) |
-| 11 | 저장소 clone (`feat/aws-deploy`), `.env`를 SSH로 복사 (권한 600) | Claude | 없음 |
-| 12 | 이미지 빌드, `airflow-init`, 전체 기동. **기동 전 `sudo chown -R 50000:0 logs`** (Docker가 root 소유로 만든 `logs`에 Airflow UID 50000이 못 써서 init 실패) | Claude | 없음 |
-| 13 | 데이터 이전 (7절) | Claude | 없음 |
-| 14 | 검증 (8절) | Claude | 없음 |
-| 15 | 서버 4개 DAG unpause, 로컬은 계속 일시정지 | Claude, 사용자 확인 후 | 없음 |
+| 10 | ~~자동 스냅샷 활성화~~ 완료: 매일 18:00 UTC(03:00 KST), 최근 7개 보관 | Claude, 사용자 확인 후 | 스냅샷 용량 과금 (소액) |
+| 11 | ~~저장소 clone, 서버 `.env` 생성~~ 완료: `~/steam_analysis`. 비밀번호·Fernet·S3 키는 서버에서 새로 생성, Steam·Slack·Snowflake 키와 계정 이름만 로컬에서 복사 (권한 600) | Claude | 없음 |
+| 12 | ~~이미지 빌드, `airflow-init`, 전체 기동~~ 완료. **기동 전 `sudo chown -R 50000:0 logs`** (Docker가 root 소유로 만든 `logs`에 Airflow UID 50000이 못 써서 init 실패) | Claude | 없음 |
+| 13 | ~~데이터 이전 (7절)~~ **하지 않음** (2026-12-06 결정): 서버는 빈 DB에서 새로 수집, 로컬 DB는 그대로 보존. 관리 목록은 첫 전체 스캔(약 7일) 동안 다시 구성됨 | - | 없음 |
+| 14 | 검증 (8절) — **진행 중**, 남은 항목은 12절 | Claude | 없음 |
+| 15 | ~~서버 정기 DAG unpause~~ 완료 (2026-12-06), 로컬은 계속 일시정지 | Claude, 사용자 확인 후 | 없음 |
 
 ## 7. 데이터 이전
+
+> 2026-12-06 결정으로 실행하지 않음. 서버는 빈 DB에서 새로 수집하고 로컬 DB는 보존. 아래는 원래 계획 기록용
 
 | 대상 | 방식 | 필요 여부 |
 |---|---|---|
@@ -150,10 +152,28 @@ Lightsail 4GB (Ubuntu 24.04 LTS, 고정 IP)
 | 외부 노출 | 다른 네트워크에서 고정 IP로 22·8080·5434 접속 시도 | 전부 연결 불가 |
 | S3·Kafka 연결 | `s3_storage_smoke_test` DAG 수동 실행 | 성공 |
 | **서버 IP에서 Steam API** | 동접자 API 소량(예: 300건, 초당 5건) 호출 | 429·403 0건. 데이터센터 IP는 집 IP와 다르게 제한될 수 있어 반드시 확인 |
-| 매시 수집 | `steam_players_01_hourly` 1회 수동 실행 | 이전한 관리 목록 기준 활성 게임 수만큼 적재 |
-| 가격·게임 목록 | 각 1회 수동 실행 | 직전 대비 급감 차단에 걸리지 않고 구간 갱신 |
+| 매시 수집 | `steam_players_01_hourly` 1회 수동 실행 (기준 시각은 현재 정시: 슬롯과 실행 차이 45분 초과 시 거부) | 빈 DB 기준 top 100 적재, 관리 목록 고정 등록 |
+| 가격·게임 목록 | 수동 실행 대신 unpause 후 첫 예약 실행 결과 확인 (CPU 크레딧 보호) | 성공, `dim_apps`·가격 구간 적재, 실행 중 CPU 크레딧 0 도달 여부 |
 | 재부팅 | `sudo reboot` 후 확인 | 컨테이너·Tailscale 자동 기동, scheduler healthy |
 | Slack 알림 | 일부러 실패하는 task 1회 | 알림 수신 |
+| CPU 크레딧 | `BurstCapacityPercentage`, `CPUUtilization` 지표 | 유휴 시 20% 미만, 크레딧이 줄지 않고 유지·증가 |
+
+### 검증 결과 (2026-12-05~06)
+
+| 검증 | 결과 |
+|---|---|
+| 컨테이너 | 전부 healthy, 사용 메모리 약 1.5GB / 3.8GB, swap 미사용 |
+| 외부 노출 | 공인 IP로 22·8080·5432·5434·9094·8333 전부 차단 |
+| S3·Kafka 연결 | `s3_storage_smoke_test` 성공 |
+| 서버 IP에서 Steam API | 300건 429·403 0건. 처음 p95 2.08초 → Hook `requests.Session` 적용 후 0.41초 |
+| 매시 수집 | 18:00 UTC 슬롯 12초에 성공, top 100 적재·관리 목록 활성 100 |
+| CPU | 유휴 1.9코어로 한도(0.4코어) 초과 발견 → 서버 override 조정 후 0.08코어. 크레딧 0%에서 회복 중 |
+| dbt 접속 | `profiles.yml` env_var 전환 후 서버에서 `dbt debug` 접속 성공 |
+| 재부팅 | 32초 후 복귀, 서비스·컨테이너 자동 기동 |
+| Slack 알림 | 실패 시 알림 전송 확인 (HTTP 200) |
+| 가격·게임 목록 | unpause 후 첫 예약 실행으로 확인 (12절) |
+
+문제 원인과 해결 과정은 [troubleshooting_aws_deploy.md](troubleshooting_aws_deploy.md)에 정리
 
 ## 9. 운영
 
@@ -177,9 +197,12 @@ Lightsail 4GB (Ubuntu 24.04 LTS, 고정 IP)
 
 | 과제 | 시점 |
 |---|---|
-| 2GB(월 약 $11.8) 축소 재검토 | scheduler 메모리 절감(DAG 파싱 프로세스 축소, 유휴 시 메모리 반환) 후 11절 방식으로 재측정 |
+| 2GB(월 약 $11.8) 축소 재검토 | scheduler 메모리 절감 후 11절 방식으로 재측정. 2GB 번들도 CPU 한도가 있으므로 크레딧 지표도 함께 확인 |
 | SeaweedFS → AWS S3 전환 | 서버 디스크와 별개인 원본 보관이 필요해질 때. 버킷 이름이 전역 고유여야 해서 `plugins/hooks/s3_hook.py`의 고정 버킷명을 설정값으로 변경 필요 |
-| 동시 호출 전환 | 매시 개별 호출 약 5,000건 초과 시 ([api_rate_limits.md](api_rate_limits.md) 7절) |
+| 동시 호출 전환 | 매시 개별 호출 약 5,000건 초과 시 ([api_rate_limits.md](api_rate_limits.md) 7절). `requests.Session`은 스레드별 Hook으로 분리 |
+| 로컬 분석 DB 비밀번호 교체 | 예전 값이 공개 저장소 기록에 남아 있음. 로컬 Docker 기동 시 `ALTER ROLE`과 `.env` 동시 변경 |
+| 서버 Tailscale 키 만료 해제 여부 | 미정. 해제하지 않으면 약 180일 후 재인증 필요 (9절 복구 절차) |
+| `feat/aws-deploy` → `main` PR | 12절 완료 후 |
 
 ## 11. 진행 기록
 
@@ -190,6 +213,9 @@ Lightsail 4GB (Ubuntu 24.04 LTS, 고정 IP)
 | 2026-11-26 | 로컬 2GB 메모리 제한 테스트: 최대 1,973MB로 2GB 부족, 4GB로 결정. Kafka 로그 디렉터리 문제 발견 (아래) |
 | 2026-11-26 | 5절 저장소 변경 적용·로컬 검증 (비밀 값 `.env` 이동, 포트 127.0.0.1, Kafka 고정·힙·로그 경로, 패키지 이미지 고정, 서버 override, 로그 정리 DAG) |
 | 2026-12-05 | 6절 3~9단계 완료: 예산 알림, SSH 키, 서버 생성·고정 IP, 초기 설정, Tailscale 접속 확인 후 공개 포트 0개 |
+| 2026-12-05 | 10~12단계 완료: 자동 스냅샷, clone·서버 `.env`, 기동. 13단계(데이터 이전)는 하지 않기로 결정 |
+| 2026-12-06 | 남은 검증 완료(CPU 크레딧 회복, 재부팅, Slack 알림), 서버 정기 DAG 5개 unpause |
+| 2026-12-05~06 | 14단계 검증 중 발견·수정: Steam API 연결 재사용, CPU 버스트 한도 초과(서버 override 조정), init 실패 숨김(`set -e`), 리뷰 연산자 `start_date` 충돌, dbt 비밀번호 하드코딩. 커밋 `064404a`·`9e22c45` push |
 
 ### 로컬 2GB 메모리 제한 테스트
 
@@ -238,3 +264,43 @@ Lightsail 4GB (Ubuntu 24.04 LTS, 고정 IP)
 - 이번 스캔·재배분으로 로컬 DB의 매시 수집 대상이 399개 → 2,107개(예산 2,000 + 고정 107)로 늘어남. 서버로 이전할 데이터에 그대로 포함
 - 스캔 실제 속도는 초당 약 3.7건 (3,000건 13.6분). 비인기 게임 응답이 느려 순차 호출 기준 초당 5건에 못 미침. 하루 30,000건이면 약 2시간 15분
 - 임시 Variable `player_scan_max_per_run`은 테스트 후 삭제
+
+## 12. 다음 할 일
+
+다음 작업 재개 시 위에서부터 순서대로 진행. 서버 접속은 Tailscale IP로 SSH (`ssh-add` 필요 시 3번 문제 참고)
+
+### 1) unpause 전 남은 검증
+
+| 순서 | 작업 | 확인 기준 | 비고 |
+|---|---|---|---|
+| 1 | ~~CPU 크레딧 확인~~ 완료 (2026-12-06): 2.9% → 약 50% 회복, 유휴 CPU 5.7% | 2026-12-06 02:51 KST 2.9%에서 계속 증가 | 줄고 있으면 유휴 부하 재측정 (cgroup `cpu.stat`) |
+| 2 | ~~재부팅 시험~~ 완료: 32초 후 SSH 복귀, Docker·tailscaled·컨테이너 5개·swap 자동 기동 | 1~2분 후 Tailscale SSH 접속, 컨테이너 5개 healthy, scheduler healthy | `restart: unless-stopped`·Docker·tailscaled 자동 기동 확인 |
+| 3 | ~~Slack 실패 알림 시험~~ 완료: 매시 DAG를 3시간 전 슬롯·`retries=0`으로 `dag.test()` → 슬롯 검사 실패, Slack 200 응답 2건(produce·load) | | `airflow dags test`는 재시도 횟수가 늘지 않아 UP_FOR_RETRY를 무한 반복 → 실패 시험은 `retries=0`으로 |
+
+### 2) 정기 수집 시작 (사용자 확인 후)
+
+| 순서 | 작업 | 비고 |
+|---|---|---|
+| 4 | ~~서버 정기 DAG unpause~~ 완료 (2026-12-06 10:57 UTC, 로그 정리 포함 5개). `catchup=False`라 켜자마자 직전 구간 1회씩 실행(게임 목록·가격 즉시 실행, 스캔은 게임 목록보다 먼저 돌아 대상 없음). 대상: `steam_players_01_hourly`, `steam_catalog_01_app_list`, `steam_catalog_02_store_prices`, `steam_players_02_daily_scan` | 로컬은 계속 일시정지. `maintenance_01_log_cleanup`도 함께 unpause 검토 |
+| 5 | 첫 예약 실행 확인: 게임 목록(06:00 UTC) → 가격(18:30) → 스캔(21:00) | 빈 DB라 첫 실행은 직전 대비 급감 차단과 무관한지 로그 확인 |
+| 6 | 가격·게임 목록 실행 중 CPU 지표 확인 | 크레딧이 0까지 떨어지면 실행 시간대 분산 또는 번들 재검토 |
+| 7 | 1주 관찰: 관리 목록 증가(첫 전체 스캔 약 7일), 디스크, 메모리, 실패 알림 | 매시 수집 소요 시간이 관리 목록 증가에 따라 늘어나는지 확인 |
+
+### 3) 정리 작업
+
+| 작업 | 비고 |
+|---|---|
+| `feat/aws-deploy` → `main` PR | 2)의 첫 예약 실행 확인 후 |
+| 운영 문서 `docs/aws_operations.md` 작성 | 접속, 배포(`git pull` 후 compose 명령), 백업, 복구. 9절 내용 이동 |
+| 로컬 분석 DB 비밀번호 교체 | 10절 후속 과제 |
+| 서버 Tailscale 키 만료 해제 여부 결정 | 10절 후속 과제 |
+| GCP용 `terraform/` 정리 여부 결정 | 5절 미정 항목 |
+| 파이프라인 5단계(on-demand 리뷰) 재개 | 이관 완료 후 |
+
+### 서버 작업 시 주의
+
+- Compose 명령은 항상 `docker compose -p steam-project -f docker-compose-local.yml -f docker-compose-server.yml ...`
+- `up -d` 때마다 `airflow-init`도 다시 실행됨 (초기화·관리자 생성은 반복해도 안전)
+- DAG 파일 변경은 scheduler 재파싱 주기 때문에 최대 10분 뒤 반영
+- 무거운 수동 실행(가격·게임 목록 전체 순회)은 CPU 크레딧을 확인한 뒤 실행
+- 서버 공인 IP·Tailscale IP는 공개 저장소 문서에 적지 않음
