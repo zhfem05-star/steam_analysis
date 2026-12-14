@@ -104,6 +104,7 @@ Lightsail 4GB (Ubuntu 24.04 LTS, 고정 IP)
 | 서버용 override `docker-compose-server.yml` | 상시 서비스 `restart: unless-stopped`, replica·webserver를 profile(`replica`·`ui`)로 기본 실행 제외 | 완료 |
 | 로그 정리 DAG `maintenance_01_log_cleanup` | 매일 03:20 UTC, 보관 기간(Variable `log_retention_days`, 기본 14일) 지난 로그와 빈 디렉터리 삭제. 최근 1시간 안에 생긴 빈 디렉터리는 보존 | 완료 |
 | dbt `profiles.yml` DB 계정 하드코딩 | `env_var`로 변경, DAG가 `ANALYTICS_DB_*`를 DockerOperator `private_environment`로 전달 (비밀번호는 `DBT_ENV_SECRET_` 접두사로 dbt 로그에서 가림). dbt DAG 자체는 7단계 재작성 대상이라 서버에서 일시정지 유지 | 완료 (2026-12-06) |
+| Kafka 보존 기간 48시간 (서버 override `KAFKA_LOG_RETENTION_HOURS=48`, `KAFKA_LOG_ROLL_HOURS=24`) | 기본 7일 보존이지만 Kafka는 같은 DAG 실행 안에서 S3로 옮기는 중간 버퍼. 삭제는 닫힌 세그먼트 단위라 roll 주기(기본 7일)도 함께 줄여야 적용됨. 실제 보관 48~72시간 | 완료 (2026-12-09) |
 | GCP용 `terraform/` 정리 | 현재 계획과 무관한 GKE 설정. 삭제 또는 Lightsail용으로 재작성 | 미정 |
 | 배포·운영 절차 문서 `docs/aws_operations.md` | 접속, 배포, 백업, 복구 절차. 실제 서버 구성 후 작성 | 대기 |
 
@@ -183,7 +184,7 @@ Lightsail 4GB (Ubuntu 24.04 LTS, 고정 IP)
 | Airflow UI | 필요할 때 webserver 기동 → Tailscale 주소로 접속 → 끝나면 중지 |
 | 실패 알림 | 기존 Slack 콜백 (`SLACK_WEBHOOK_URL`) |
 | 백업 | Lightsail 자동 스냅샷 매일, 주 1회 `pg_dump` 파일을 로컬로 내려받기 |
-| 디스크 | 월 1회 `df -h` 확인. 데이터 증가 추정 월 수백 MB |
+| 디스크 | 월 1회 `df -h` 확인(12절 디스크 기준값과 비교). 볼륨별은 `docker system df -v`. 급할 때 빌드 캐시 `docker builder prune`(약 3GB) |
 | 비용 | 예산 알림 + 월 1회 Billing 확인 |
 | Tailscale 끊김 복구 | 서버 키 만료 등으로 사설망 접속 불가 시: CLI로 22번을 작업 PC 공인 IP(/32)에만 임시 개방(`put-instance-public-ports`) → 공인 IP로 SSH → `sudo tailscale up` 재인증 → 22번 다시 닫기 |
 
@@ -215,6 +216,8 @@ Lightsail 4GB (Ubuntu 24.04 LTS, 고정 IP)
 | 2026-12-05 | 6절 3~9단계 완료: 예산 알림, SSH 키, 서버 생성·고정 IP, 초기 설정, Tailscale 접속 확인 후 공개 포트 0개 |
 | 2026-12-05 | 10~12단계 완료: 자동 스냅샷, clone·서버 `.env`, 기동. 13단계(데이터 이전)는 하지 않기로 결정 |
 | 2026-12-06 | 남은 검증 완료(CPU 크레딧 회복, 재부팅, Slack 알림), 서버 정기 DAG 5개 unpause |
+| 2026-12-06 | 첫 실행 성공(게임 목록 204,152개, 가격 구간 203,264개, 매시 11:00 슬롯). 멈춘 시험 run 2건 정리. 서버 운영 시작 |
+| 2026-12-09 | 디스크 사용량 측정(77GB 중 12GB, 16%). Kafka 보존 7일 → 48시간·roll 24시간으로 줄여 서버 Kafka만 재생성 |
 | 2026-12-05~06 | 14단계 검증 중 발견·수정: Steam API 연결 재사용, CPU 버스트 한도 초과(서버 override 조정), init 실패 숨김(`set -e`), 리뷰 연산자 `start_date` 충돌, dbt 비밀번호 하드코딩. 커밋 `064404a`·`9e22c45` push |
 
 ### 로컬 2GB 메모리 제한 테스트
@@ -267,35 +270,73 @@ Lightsail 4GB (Ubuntu 24.04 LTS, 고정 IP)
 
 ## 12. 다음 할 일
 
-다음 작업 재개 시 위에서부터 순서대로 진행. 서버 접속은 Tailscale IP로 SSH (`ssh-add` 필요 시 3번 문제 참고)
+현재 상태 (2026-12-06 20:15 KST): **서버에서 정기 수집 운영 중**, 로컬은 전부 일시정지.
+다음 작업은 아래 1)부터 순서대로. 서버 접속은 Tailscale IP로 SSH
 
-### 1) unpause 전 남은 검증
+### 0) 작업 시작 전 준비
 
-| 순서 | 작업 | 확인 기준 | 비고 |
+- PC 재부팅 후에는 ssh-agent가 꺼져 있음 → `Start-Service ssh-agent` (등록한 키는 유지됨). 자동 시작은 관리자 PowerShell에서 `Set-Service ssh-agent -StartupType Automatic`
+- Slack에 밤사이 실패 알림이 왔는지 먼저 확인
+
+### 1) 다음 작업 때 확인 (첫 하루 운영 결과)
+
+| 순서 | 확인 | 기준 | 방법 |
 |---|---|---|---|
-| 1 | ~~CPU 크레딧 확인~~ 완료 (2026-12-06): 2.9% → 약 50% 회복, 유휴 CPU 5.7% | 2026-12-06 02:51 KST 2.9%에서 계속 증가 | 줄고 있으면 유휴 부하 재측정 (cgroup `cpu.stat`) |
-| 2 | ~~재부팅 시험~~ 완료: 32초 후 SSH 복귀, Docker·tailscaled·컨테이너 5개·swap 자동 기동 | 1~2분 후 Tailscale SSH 접속, 컨테이너 5개 healthy, scheduler healthy | `restart: unless-stopped`·Docker·tailscaled 자동 기동 확인 |
-| 3 | ~~Slack 실패 알림 시험~~ 완료: 매시 DAG를 3시간 전 슬롯·`retries=0`으로 `dag.test()` → 슬롯 검사 실패, Slack 200 응답 2건(produce·load) | | `airflow dags test`는 재시도 횟수가 늘지 않아 UP_FOR_RETRY를 무한 반복 → 실패 시험은 `retries=0`으로 |
+| 1 | 동접자 스캔 첫 정상 실행 (21:00 UTC = 06:00 KST) | `sync_watchlist`로 `dim_apps` 약 20만 게임이 `player_watchlist`에 등록, 첫 스캔 최대 30,000건, `rebalance` 후 활성 게임 증가 | `dags list-runs`, `player_watchlist` 건수·활성 수 |
+| 2 | 스캔 소요 시간·CPU | 30,000건 × 초당 5건 ≈ 100분. 실행 중 `BurstCapacityPercentage`가 0까지 떨어지지 않음 | Lightsail 지표 |
+| 3 | 가격 두 번째 실행 (18:30 UTC = 03:30 KST) | 값이 같은 게임은 `last_seen_at`만 갱신, 바뀐 게임만 새 구간. 열린 구간이 게임당 1개 | `fact_price_intervals` 열린 구간 수 ≈ 게임 수 |
+| 4 | 게임 목록 두 번째 실행 (06:00 UTC = 15:00 KST) | 급감 차단 없이 성공, 신규·삭제 게임 반영 | `dim_apps` |
+| 5 | 매시 수집 | 매 정시 슬롯 적재, 소요 시간이 관리 목록 증가에 맞춰 늘어나는지 | `fact_player_counts` 슬롯별 건수, run 소요 시간 |
+| 6 | 서버 자원 | 메모리 2.5GB 이하, swap 사용 지속 증가 없음, 디스크 증가량 | `free -m`, `df -h`, `docker stats` |
 
-### 2) 정기 수집 시작 (사용자 확인 후)
+### 2) 1주 관찰 (~2026-12-13)
 
-| 순서 | 작업 | 비고 |
-|---|---|---|
-| 4 | ~~서버 정기 DAG unpause~~ 완료 (2026-12-06 10:57 UTC, 로그 정리 포함 5개). `catchup=False`라 켜자마자 직전 구간 1회씩 실행(게임 목록·가격 즉시 실행, 스캔은 게임 목록보다 먼저 돌아 대상 없음). 대상: `steam_players_01_hourly`, `steam_catalog_01_app_list`, `steam_catalog_02_store_prices`, `steam_players_02_daily_scan` | 로컬은 계속 일시정지. `maintenance_01_log_cleanup`도 함께 unpause 검토 |
-| 5 | 첫 예약 실행 확인: 게임 목록(06:00 UTC) → 가격(18:30) → 스캔(21:00) | 빈 DB라 첫 실행은 직전 대비 급감 차단과 무관한지 로그 확인 |
-| 6 | 가격·게임 목록 실행 중 CPU 지표 확인 | 크레딧이 0까지 떨어지면 실행 시간대 분산 또는 번들 재검토 |
-| 7 | 1주 관찰: 관리 목록 증가(첫 전체 스캔 약 7일), 디스크, 메모리, 실패 알림 | 매시 수집 소요 시간이 관리 목록 증가에 따라 늘어나는지 확인 |
+- 첫 전체 스캔 완료(약 7일) 후 관리 목록 활성 수가 예산(2,000 + 고정 대상) 근처에서 안정되는지
+- 활성 약 2,100개일 때 매시 수집 소요 시간 (예상 약 10분, `requests.Session` 적용 후 실측 기준)
+- CPU 크레딧이 하루 단위로 줄지 않는지
+- 일별 디스크 증가량: 아래 디스크 기준값(2026-12-09)과 비교해 하루 증가량과 80GB 도달 시점 추정
+- Kafka 보존 단축 적용 확인: 2026-12-11 이후 `steam.prices-0` 등 토픽 디렉터리에 2일보다 오래된 세그먼트가 남지 않고 Kafka 볼륨 실사용량이 늘지 않는지 (`sudo du -sh` 볼륨 경로)
+- 자동 스냅샷이 매일 생성되고 7개를 넘으면 오래된 것부터 지워지는지 (`aws lightsail get-auto-snapshots --resource-name steam-server`)
 
 ### 3) 정리 작업
 
-| 작업 | 비고 |
+| 작업 | 시점·비고 |
 |---|---|
-| `feat/aws-deploy` → `main` PR | 2)의 첫 예약 실행 확인 후 |
-| 운영 문서 `docs/aws_operations.md` 작성 | 접속, 배포(`git pull` 후 compose 명령), 백업, 복구. 9절 내용 이동 |
-| 로컬 분석 DB 비밀번호 교체 | 10절 후속 과제 |
-| 서버 Tailscale 키 만료 해제 여부 결정 | 10절 후속 과제 |
+| `feat/aws-deploy` → `main` PR | 1)의 첫 하루 결과 확인 후 |
+| 운영 문서 `docs/aws_operations.md` 작성 | 접속, 배포(`git pull` 후 compose 명령), 백업(스냅샷·`pg_dump`), 복구, 이 절의 주의 사항을 옮김 |
+| 주 1회 `pg_dump` 로컬 보관 방법 정하기 | 9절 백업 항목. 수동 또는 스크립트 |
+| 로컬 분석 DB 비밀번호 교체 | 10절. 로컬 Docker 기동 시 |
+| 서버 Tailscale 키 만료 해제 여부 결정 | 10절. 해제 안 하면 약 180일 후 재인증 (9절 복구 절차) |
 | GCP용 `terraform/` 정리 여부 결정 | 5절 미정 항목 |
-| 파이프라인 5단계(on-demand 리뷰) 재개 | 이관 완료 후 |
+| 파이프라인 5단계(on-demand 리뷰) 재개 | 이관 정리 후 |
+
+### 완료 기록 (2026-12-06)
+
+| 작업 | 결과 |
+|---|---|
+| CPU 크레딧 회복 확인 | 2.9% → 약 50%, 유휴 CPU 5.7% (한도 20%) |
+| 재부팅 시험 | 32초 후 SSH 복귀, Docker·tailscaled·컨테이너 5개·swap 자동 기동 |
+| Slack 실패 알림 | 매시 DAG를 3시간 전 슬롯·`retries=0`으로 `dag.test()` → Slack 200 응답 2건 |
+| 정기 DAG unpause (10:57 UTC) | 매시 동접자·게임 목록·가격·동접자 스캔·로그 정리 5개. 로컬은 일시정지 유지 |
+| 첫 실행 | 켜자마자 직전 구간 1회씩 실행(`catchup=False`): 게임 목록 2분·204,152개, 가격 6분·구간 203,264개, 스캔은 게임 목록보다 먼저 돌아 대상 없음, 로그 정리 성공 |
+| 매시 수집 | 11:00 슬롯 top100 100건 + 개별 11건 (멈춘 시험 run 정리 후 11:12 시작) |
+| 자원 | 실행 중에도 CPU 크레딧 52.9%로 증가, 메모리 1.75GB, swap 0 |
+
+### 디스크 기준값 (2026-12-09 14:40 UTC, 운영 3일차)
+
+루트 디스크 77GB 중 12GB 사용(16%), 여유 65GB
+
+| 항목 | 크기 | 비고 |
+|---|---|---|
+| Docker 이미지 | 5.1GB | 정리 가능 0.7GB |
+| Docker 빌드 캐시 | 2.9GB | 전부 정리 가능 |
+| Kafka 볼륨 | 500MB | `docker system df` 표시는 1.7GB: 세그먼트마다 미리 잡는 인덱스 파일(10MB×2)이 겉보기 크기에만 포함. 실사용은 `sudo du -sh` 기준 |
+| analytics-postgres (실버·골드) | 324MB | 가격·리뷰 요약 첫 적재 포함 |
+| airflow-postgres | 70MB | |
+| Airflow 로그 | 51MB | 로그 정리 DAG가 14일 보관 |
+| SeaweedFS (브론즈 parquet) | 46MB | |
+
+- Kafka 토픽별: prices 257MB, app_list 146MB, players 29MB, player_scan 19MB, 클러스터 메타데이터 50MB. 세그먼트가 하나뿐이라 기본 설정(roll 7일)에서는 7일 이상 삭제되지 않는 상태였음 → 5절 보존 단축
 
 ### 서버 작업 시 주의
 
@@ -303,4 +344,8 @@ Lightsail 4GB (Ubuntu 24.04 LTS, 고정 IP)
 - `up -d` 때마다 `airflow-init`도 다시 실행됨 (초기화·관리자 생성은 반복해도 안전)
 - DAG 파일 변경은 scheduler 재파싱 주기 때문에 최대 10분 뒤 반영
 - 무거운 수동 실행(가격·게임 목록 전체 순회)은 CPU 크레딧을 확인한 뒤 실행
+- 매시 수집 수동 시험은 기준 시각을 **현재 정시**로: 슬롯과 실행 차이 45분 초과 시 거부
+- `airflow dags test`는 재시도 횟수가 늘지 않아 실패 시 UP_FOR_RETRY를 무한 반복 → 실패 시험은 `retries=0`으로 `dag.test()`
+- `dags test`를 중간에 강제 종료하면 그 run이 `running`으로 남아 `max_active_runs=1` DAG의 예약 실행을 막음 → 종료 후 해당 run을 failed로 정리
 - 서버 공인 IP·Tailscale IP는 공개 저장소 문서에 적지 않음
+- 2026-12-09 `docker-compose-server.yml`은 push 전에 scp로 먼저 반영함 → 다음 `git pull` 전 서버에서 `git checkout -- docker-compose-server.yml`로 되돌린 뒤 pull (내용은 커밋과 같음)

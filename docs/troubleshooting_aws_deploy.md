@@ -14,6 +14,10 @@ IP·키 같은 값은 `<서버 공인 IP>`, `<Tailscale IP>` 등 자리표시자
 | 6 | 서버에서 Steam API 응답이 로컬보다 6배 느림 | HTTP·TLS | 매시 수집이 1시간 초과 위험 |
 | 7 | 아무 작업 없이 CPU가 한도에 고정 | 클라우드 CPU 크레딧 | 서버 전체 성능 저하 |
 | 8 | 리뷰 연산자 인자가 Airflow 속성을 덮어씀 | Airflow·Python | init·DAG 등록 실패 |
+| 9 | `airflow dags test`가 실패 후 재시도를 끝없이 반복 | Airflow | 실패 알림 시험 불가 |
+| 10 | 강제 종료한 시험 run이 예약 실행을 막음 | Airflow | 매시 수집 12분 지연 |
+| 11 | PC 재부팅 후 SSH 접속 거부 | Windows·SSH | 서버 접속 불가 |
+| 12 | push 후 git 원격 추적 ref 깨짐 | Git | push 오류 메시지 |
 
 ---
 
@@ -318,6 +322,131 @@ class SteamReviewsToKafkaOperator(BaseOperator):
 
 ---
 
+## 9. `airflow dags test`가 실패 후 재시도를 끝없이 반복
+
+**증상**
+- Slack 실패 알림을 시험하려고 일부러 실패하는 실행을 `airflow dags test`로 돌림
+- DAG 설정은 `retries: 2`인데 40분 넘게 `Marking task as UP_FOR_RETRY`만 2분 간격으로 반복, 최종 실패(FAILED)에 도달하지 않아 알림도 안 감
+
+**원인**
+- `airflow dags test`(Airflow 2.8)는 scheduler 없이 한 프로세스에서 task를 직접 돌리는 디버그 도구. 이 경로에서는 시도 횟수(`try_number`)가 늘지 않아 "재시도 2번 후 실패" 조건에 도달하지 못함
+
+**해결**
+- 시험할 때만 task의 재시도를 0으로 바꿔 `dag.test()` 호출
+```python
+from airflow.models import DagBag
+dag = DagBag("/opt/airflow/dags/steam_players_hourly_DAG.py", include_examples=False).get_dag("steam_players_01_hourly")
+for task in dag.tasks:
+    task.retries = 0          # 시험용: 즉시 최종 실패
+dag.test(execution_date=<3시간 전 정시>)   # 슬롯 검사에 걸려 즉시 실패 → on_failure_callback 실행
+```
+- 결과: `Slack 응답: 200 / ok` 2건
+
+**배운 개념**
+- 디버그용 실행 경로(`dags test`)와 실제 scheduler 경로는 동작이 다를 수 있음. 재시도·콜백·동시 실행 제한처럼 scheduler가 담당하는 기능은 실제 경로로 확인하거나 조건을 단순화해서 시험
+- 실패 알림 시험은 데이터를 쓰기 전 단계에서 실패하게 만들어야 부작용이 없음 (여기서는 슬롯 시각 검사)
+
+---
+
+## 10. 강제 종료한 시험 run이 예약 실행을 막음
+
+**증상**
+- DAG를 켰는데 매시 수집의 11:00 정시 실행이 생기지 않음
+
+**원인**
+- 9번에서 무한 재시도하던 `dags test` 프로세스를 강제 종료(kill)함. 프로세스가 죽으면서 메타 DB의 run 기록은 `running`으로 남음
+- 매시 DAG는 `max_active_runs=1`이라 "실행 중인 run"이 하나 있으면 새 예약 run을 만들지 않음
+
+**확인 방법**
+```bash
+airflow dags list-runs -d steam_players_01_hourly -o plain   # manual__... running 이 남아 있음
+```
+
+**해결**: 남은 run과 그 task를 failed로 정리
+```python
+from airflow.models import DagRun, TaskInstance
+from airflow.utils.session import create_session
+from airflow.utils.state import DagRunState, TaskInstanceState
+
+with create_session() as session:
+    for run in session.query(DagRun).filter(
+        DagRun.dag_id == "steam_players_01_hourly",
+        DagRun.state == DagRunState.RUNNING,
+        DagRun.run_id.like("manual__%"),
+    ):
+        for ti in session.query(TaskInstance).filter(
+            TaskInstance.dag_id == run.dag_id, TaskInstance.run_id == run.run_id
+        ):
+            if ti.state not in (TaskInstanceState.SUCCESS, TaskInstanceState.FAILED):
+                ti.state = TaskInstanceState.FAILED
+        run.state = DagRunState.FAILED
+    session.commit()
+```
+- 정리 직후 scheduler가 11:00 run을 만들어 11:12에 시작. 슬롯과 실행 차이 허용 범위(45분) 안이라 정상 적재
+
+**배운 개념**
+- Airflow 상태는 메타 DB에 있음. 프로세스를 강제로 죽이면 상태를 정리할 기회가 없어 "유령 run"이 남음
+- `max_active_runs`, `catchup=False` 같은 scheduler 설정이 어떤 run을 막거나 만드는지 이해해야 함
+- `catchup=False`인 DAG를 켜면 **가장 최근에 끝난 구간 1회는 바로 실행**됨 (게임 목록·가격이 켜자마자 돈 이유)
+
+**더 공부할 키워드**: Airflow DagRun state, max_active_runs, catchup, zombie task
+
+---
+
+## 11. PC 재부팅 후 SSH 접속 거부
+
+**증상**
+- 전날 잘 되던 SSH가 `Permission denied (publickey)`
+
+**원인**
+- ssh-agent 서비스 시작 유형을 "수동(Manual)"으로 설정해서 PC 재부팅 후 서비스가 꺼져 있었음
+- `ssh-add -l` → `Error connecting to agent`
+
+**해결**
+```powershell
+Start-Service ssh-agent      # 키는 Windows agent가 기억하고 있어 다시 등록할 필요 없음
+ssh-add -l                   # steam-lightsail 키 확인
+```
+- 매번 켜기 싫으면 관리자 PowerShell에서 `Set-Service ssh-agent -StartupType Automatic`
+
+**배운 개념**
+- Windows 서비스의 시작 유형: Disabled(사용 안 함) / Manual(요청 시) / Automatic(부팅 시)
+- 편의와 보안의 균형: Automatic이면 PC에 로그인한 누구나 키를 쓸 수 있음. 작업할 때만 켜는 방식도 선택지
+
+---
+
+## 12. push 후 git 원격 추적 ref 깨짐
+
+**증상**
+```text
+error: update_ref failed for ref 'refs/remotes/origin/feat/aws-deploy':
+cannot lock ref ...: unable to resolve reference ...: reference broken
+```
+
+**원인**
+- `.git/refs/remotes/origin/feat/aws-deploy` 파일 내용이 전부 0바이트(`\0`)로 채워져 있었음. 작업 중 E: 드라이브가 잠시 사라졌다 돌아온 일이 있어 그때 쓰기가 중간에 끊긴 것으로 추정
+
+**확인 방법**
+```bash
+git ls-remote origin refs/heads/feat/aws-deploy   # 원격에는 새 커밋이 올라가 있음 → push 자체는 성공
+od -c .git/refs/remotes/origin/feat/aws-deploy    # \0만 있음
+git fsck --no-dangling                            # 깨진 ref 1개만 보고, 객체는 정상
+```
+
+**해결**
+```bash
+rm .git/refs/remotes/origin/feat/aws-deploy   # 원격 상태의 로컬 사본이라 지워도 안전
+git fetch origin feat/aws-deploy              # 다시 생성
+git fsck --no-dangling                        # 오류 없음 확인
+```
+
+**배운 개념**
+- `refs/remotes/origin/*`는 "마지막으로 본 원격 상태"를 적은 로컬 메모. 원격 자체가 아니므로 fetch로 복구 가능
+- 반대로 `refs/heads/*`(내 브랜치)가 깨지면 함부로 지우면 안 됨. `git reflog`, `git fsck --lost-found`로 커밋을 찾아 복구
+- 오류 메시지가 나와도 실제로 무엇이 실패했는지(push인지, 로컬 기록 갱신인지) 나눠서 확인
+
+---
+
 ## 공통으로 얻은 교훈
 
 1. **로컬과 서버는 다르다**: 권한 처리(5), CPU 한도(7), 네트워크 지연(6)은 로컬에서 드러나지 않음. 서버에서 반드시 재검증
@@ -325,3 +454,4 @@ class SteamReviewsToKafkaOperator(BaseOperator):
 3. **실패를 숨기지 않는다**: `set -e`, 종료 코드 확인, 성공 메시지만 믿지 않기
 4. **비밀 값은 노출되면 교체**: 가능성만으로도 교체가 원칙
 5. **작은 비용이 상시 부하가 된다**: 10초마다 1번의 검사도 하루 8,640번
+6. **시험 도구와 실제 실행 경로는 다르다**: `dags test`의 재시도(9), 강제 종료 후 남은 상태(10)처럼 시험이 운영에 흔적을 남길 수 있음. 시험 뒤에는 상태를 정리

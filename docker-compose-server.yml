@@ -5,6 +5,7 @@
 # 로컬 설정과 다른 점만 둠 (docs/aws_migration_plan.md 5절)
 # - 모든 상시 서비스 자동 재기동 (서버 재부팅·비정상 종료 대비)
 # - 분석 DB 복제본 미실행 (백업은 스냅샷·pg_dump)
+# - Kafka 보존 기간 48시간 (기본 7일, 디스크 절약)
 # - webserver 평소 미실행: 필요할 때 --profile ui 로 기동
 #   docker compose -f docker-compose-local.yml -f docker-compose-server.yml --profile ui up -d airflow-webserver
 # ============================================================
@@ -27,6 +28,12 @@ services:
   # 주기적으로 프로세스를 새로 띄우는 healthcheck와 잦은 DAG 파싱을 줄임
   kafka:
     restart: unless-stopped
+    environment:
+      # Kafka는 같은 DAG 실행 안에서 바로 S3로 옮기는 중간 버퍼라 기본 7일 보존이 불필요
+      # 삭제는 닫힌 세그먼트 단위라 roll 주기(기본 7일)도 함께 줄여야 보존 기간이 실제로 적용됨
+      # 실제 보관 기간은 48~72시간. 실패한 consume을 2일 안에 재실행하지 못하면 메시지가 지워지므로 produce task부터 다시 실행
+      KAFKA_LOG_RETENTION_HOURS: '48'
+      KAFKA_LOG_ROLL_HOURS: '24'
     healthcheck:
       # 기본 검사(kafka-broker-api-versions.sh)는 10초마다 JVM을 새로 띄워 유휴 CPU 대부분을 차지
       test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9092'"]
